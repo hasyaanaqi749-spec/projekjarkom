@@ -1,0 +1,218 @@
+
+#include <SPI.h>
+#include <MFRC522.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <ESP32Servo.h>
+
+// ================================
+// KONFIGURASI PIN RFID
+// ================================
+#define SS_PIN   5
+#define RST_PIN  25
+
+// ================================
+// KONFIGURASI PIN LCD I2C
+// ================================
+#define SDA_PIN  21
+#define SCL_PIN  22
+
+// ================================
+// KONFIGURASI PIN LED
+// ================================
+#define LED_MERAH   26
+#define LED_KUNING  27
+#define LED_HIJAU   32
+
+// ================================
+// KONFIGURASI SERVO
+// ================================
+#define SERVO_PIN 13
+
+// Inisialisasi objek
+MFRC522 rfid(SS_PIN, RST_PIN);
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+Servo servo;
+
+// Status RFID
+bool rfidReady = false;
+
+// ================================
+// FUNGSI LED
+// ================================
+void ledStandby() {
+  digitalWrite(LED_MERAH, HIGH);
+  digitalWrite(LED_KUNING, LOW);
+  digitalWrite(LED_HIJAU, LOW);
+}
+
+void ledProses() {
+  digitalWrite(LED_MERAH, LOW);
+  digitalWrite(LED_KUNING, HIGH);
+  digitalWrite(LED_HIJAU, LOW);
+}
+
+void ledBerhasil() {
+  digitalWrite(LED_MERAH, LOW);
+  digitalWrite(LED_KUNING, LOW);
+  digitalWrite(LED_HIJAU, HIGH);
+}
+
+// ================================
+// SETUP
+// ================================
+void setup() {
+
+  // Inisialisasi LED
+  pinMode(LED_MERAH, OUTPUT);
+  pinMode(LED_KUNING, OUTPUT);
+  pinMode(LED_HIJAU, OUTPUT);
+
+  ledStandby();
+
+  // Inisialisasi Servo
+  servo.attach(SERVO_PIN, 500, 2400);
+  servo.write(0);
+
+  // Inisialisasi LCD
+  Wire.begin(SDA_PIN, SCL_PIN);
+  lcd.init();
+  lcd.backlight();
+
+  lcd.setCursor(0, 0);
+  lcd.print("RFID RC522");
+  lcd.setCursor(0, 1);
+  lcd.print("Initializing...");
+
+  // Inisialisasi SPI
+  SPI.begin(18, 19, 23, SS_PIN);
+
+  // Inisialisasi RFID
+  rfid.PCD_Init();
+  delay(100);
+
+  // Cek komunikasi RFID
+  byte version = rfid.PCD_ReadRegister(
+    MFRC522::VersionReg
+  );
+
+  lcd.clear();
+
+  if (version == 0x00 || version == 0xFF) {
+
+    rfidReady = false;
+
+    lcd.setCursor(0, 0);
+    lcd.print("RFID ERROR!");
+    lcd.setCursor(0, 1);
+    lcd.print("Check Wiring");
+
+  } else {
+
+    rfidReady = true;
+
+    lcd.setCursor(0, 0);
+    lcd.print("RFID CONNECTED");
+    lcd.setCursor(0, 1);
+    lcd.print("Tap Your Card");
+
+  }
+}
+
+// ================================
+// LOOP
+// ================================
+void loop() {
+
+  // Jika RFID tidak terhubung
+  if (!rfidReady) {
+    return;
+  }
+
+  // Mengecek kartu baru
+  if (!rfid.PICC_IsNewCardPresent()) {
+    return;
+  }
+
+  // LED kuning: proses pembacaan
+  ledProses();
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("CARD DETECTED!");
+  lcd.setCursor(0, 1);
+  lcd.print("Reading UID...");
+
+  // Membaca UID kartu
+  if (!rfid.PICC_ReadCardSerial()) {
+
+    ledStandby();
+
+    lcd.clear();
+    lcd.print("READ FAILED");
+    delay(1000);
+
+    return;
+  }
+
+  // Menyimpan UID
+  String uidString = "";
+
+  for (byte i = 0; i < rfid.uid.size; i++) {
+
+    char buffer[3];
+
+    sprintf(buffer, "%02X",
+            rfid.uid.uidByte[i]);
+
+    uidString += buffer;
+  }
+
+  // LED hijau: UID berhasil dibaca
+  ledBerhasil();
+
+  // Servo membuka
+  servo.write(90);
+
+  // Menampilkan UID
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("UID KARTU:");
+
+  lcd.setCursor(0, 1);
+  lcd.print(uidString.substring(0, 16));
+
+  delay(1500);
+
+  // Mengidentifikasi jenis kartu
+  MFRC522::PICC_Type type =
+    rfid.PICC_GetType(rfid.uid.sak);
+
+  // Menampilkan jenis kartu
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("CARD TYPE:");
+
+  lcd.setCursor(0, 1);
+  lcd.print(rfid.PICC_GetTypeName(type));
+
+  delay(1500);
+
+  // Mengakhiri komunikasi dengan kartu
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+
+  // Servo menutup kembali
+  servo.write(0);
+
+  // LED kembali ke kondisi standby
+  ledStandby();
+
+  // Tampilan awal LCD
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("RFID RC522");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Tap Your Card");
+}
